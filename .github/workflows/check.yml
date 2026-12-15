@@ -73,6 +73,7 @@ jobs:
           MAX_LATENCY_MS: '3800'
           MAX_RESIDENTIAL_PER_COUNTRY: '12'
           VERIFY_EDGE_HOSTS: '1'
+          EDGE_HOSTS: ${{ vars.EDGE_HOSTS }}
           MIN_SUCCESS_RATIO: '0'
         run: python vpngate.py
 
