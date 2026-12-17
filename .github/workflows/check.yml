@@ -70,9 +70,13 @@ jobs:
           CHECK_CONCURRENCY: ${{ github.event.inputs.concurrency || '32' }}
           CHECK_TIMEOUT: ${{ github.event.inputs.timeout || '25' }}
           MAX_CHECK_NODES: ${{ github.event.inputs.max_nodes || '0' }}
-          MAX_LATENCY_MS: '3500'
-          MAX_RESIDENTIAL_PER_COUNTRY: '12'
-          MAX_DATACENTER_PER_COUNTRY: '3'
+          MAX_LATENCY_MS: '6500'
+          MIN_PER_COUNTRY: '5'
+          MAX_RESIDENTIAL_PER_COUNTRY: '15'
+          MAX_DATACENTER_PER_COUNTRY: '0'
+          ALLOWED_COUNTRIES: 'JP,KR,HK,SG,US'
+          RESIDENTIAL_ONLY: '1'
+          MERGE_MIRROR: '1'
           VERIFY_EDGE_HOSTS: '1'
           EDGE_HOSTS: ${{ vars.EDGE_HOSTS }}
           US_EDGE_HOSTS: ${{ vars.US_EDGE_HOSTS }}

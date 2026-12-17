@@ -58,15 +58,16 @@ DEFAULT_OPTIMAL_API = ""
 # 占位符检测：命中任意一个就认为用户还没配置
 PLACEHOLDER_MARKERS = ("你的", "YOUR_", "YOUR-", "example.com", "yourdomain")
 
-# 静态优选域名池（均经中国大陆 Alidns 解析 + 香港 HKG 落点 + Cloudflare WebSocket 101 实测 3/3 零丢包；可用 EDGE_HOSTS 覆盖）
+# 静态优选域名池（均经中国大陆 Alidns 解析 + 深圳电信实测 65–87ms / 2.3–3.2 MB/s + 亚洲 SIN/NRT 落点 + WebSocket 101 通过；可用 EDGE_HOSTS 覆盖）
 DEFAULT_EDGE_HOSTS = [
-    "www.visa.com.hk:443",
-    "malaysia.com:443",
-    "japan.com:443",
-    "visa.co.jp:443",
-    "visa.com.sg:443",
-    "singapore.com:443",
-    "time.is:443",
+    "cf.090227.xyz:443",
+    "cloudflare.182682.xyz:443",
+    "cf.877774.xyz:443",
+    "saas.sin.fan:443",
+    "cf.nyanya.moe:443",
+    "store.ubi.com:443",
+    "cf.vvhan.com:443",
+    "cdns.doon.eu.org:443",
 ]
 
 # 美洲国家代码（配置 US_EDGE_HOSTS 时优先分配美西低延迟入口，减少跨洋绕路）
@@ -77,18 +78,42 @@ DATA_CENTER_ORG_KEYWORDS = [
     "AKAMAI", "CLOUDFLARE", "FASTLY", "RACKSPACE", "EQUINIX", "LINODE", "VULTR",
     "HURRICANE", "TENCENT", "ALIBABA", "ALIYUN", "LEASEWEB",
     "SOFTETHER", "TSUKUBA", "ACADEMIC", "UNIVERSITY", "ORACLE", "CONTABO",
-    "M247", "CHOOPA", "DATACENTER", "HOSTING",
+    "M247", "CHOOPA", "DATACENTER", "HOSTING", "SAKURA INTERNET", "GMO INTERNET",
+    "CONOHA", "KAGOYA", "XSERVER", "ZENLAYER", "BANDWAGON", "DMIT", "CLOUDCONE",
+    "RACKNERD", "COLOCROSSING", "MULTACOM", "DATACAMP", "CDN77", "SERVERIUS",
 ]
 
+OBVIOUS_DC_OPERATOR_KEYWORDS = (
+    "DAIYUU NOBORI", "ACADEMIC", "UNIVERSITY", "TSUKUBA", "SOFTETHER",
+    "DATACENTER", "HOSTING", "CLOUD", "VPS",
+)
+
 RESIDENTIAL_ORG_KEYWORDS = [
-    "NTT EAST", "NTT WEST", "NTT COMMUNICATIONS", "NTT BROADBAND", "KDDI", "DOCOMO",
-    "SOFTBANK", "AU COMMUNICATIONS", "J:COM", "JCOM", "OCN", "BIGLOBE",
-    "IIJ", "SEIKO", "CLEVER-NET", "AT&T", "COMCAST", "XFINITY", "VERIZON",
-    "TELUS", "ROGERS", "BELL CANADA", "VODAFONE", "ORANGE", "DEUTSCHE TELEKOM",
-    "BREEZE", "TIM S.P.A", "LIBERO", "FASTWEB", "FREE FRANCE", "BT OPEN",
-    "KOREA TELECOM", "SK BROADBAND", "LG UPLUS", "LG POWERCOMM", "SONY NETWORK",
-    "SO-NET", "CHUNGHWA", "VIETTEL", "VNPT", "FPT", "TELSTRA", "OPTUS",
-    "CHARTER", "SPECTRUM", "COX", "SHAW",
+    # 日本主流家宽 ISP
+    "NTT EAST", "NTT WEST", "NTT COMMUNICATIONS", "NTT BROADBAND", "NTT DOCOMO",
+    "KDDI", "DOCOMO", "SOFTBANK", "AU COMMUNICATIONS", "J:COM", "JCOM",
+    "OCN", "BIGLOBE", "IIJ", "SEIKO", "CLEVER-NET", "SONY NETWORK", "SO-NET",
+    "CHUBU TELECOMMUNICATIONS", "OPTAGE", "K-OPTICOM", "PLALA", "ASAHI NET",
+    "NIFTY", "TOKAI", "QTNET", "STNET", "ENERGIA", "BBIQ", "NURO", "ARTERIA",
+    "RAKUTEN MOBILE", "UCOM", "VECTANT", "CABLE TELEVISION",
+    # 韩国主流家宽 ISP
+    "KOREA TELECOM", "SK BROADBAND", "SK TELECOM", "LG UPLUS", "LG POWERCOMM",
+    "LG DACOM", "CJ HELLO", "DLIVE", "HYUNDAI HCN", "SEJONG TELECOM", "HANARO",
+    # 香港主流家宽 ISP
+    "HKBN", "HONG KONG BROADBAND", "PCCW", "HKT", "NETVIGATOR", "I-CABLE",
+    "SMARTONE", "HUTCHISON", "THREE HK", "CMHK", "CHINA MOBILE HONG KONG",
+    # 新加坡主流家宽 ISP
+    "SINGTEL", "SINGAPORE TELECOMMUNICATIONS", "STARHUB", "M1 LIMITED",
+    "MYREPUBLIC", "VIEWQWEST", "WHIZCOMMS",
+    # 美国/北美主流家宽 ISP
+    "AT&T", "COMCAST", "XFINITY", "VERIZON", "CHARTER", "SPECTRUM", "COX",
+    "FRONTIER", "CENTURYLINK", "OPTIMUM", "ALTICE", "MEDIACOM", "WINDSTREAM",
+    "T-MOBILE", "CAROLINACONNECT", "SONIC.NET", "ASTOUND", "RCN", "SUDDENLINK",
+    "TELUS", "ROGERS", "BELL CANADA", "SHAW",
+    # 欧洲/其他常见家宽 ISP
+    "VODAFONE", "ORANGE", "DEUTSCHE TELEKOM", "BREEZE", "TIM S.P.A", "LIBERO",
+    "FASTWEB", "FREE FRANCE", "BT OPEN", "CHUNGHWA", "VIETTEL", "VNPT", "FPT",
+    "TELSTRA", "OPTUS",
 ]
 
 COUNTRY_ZH = {
@@ -295,6 +320,10 @@ class Config:
     max_latency_ms: int = 0
     verify_edge_hosts: bool = False
     us_edge_hosts: tuple[str, ...] = ()
+    allowed_countries: tuple[str, ...] = ()
+    residential_only: bool = False
+    merge_mirror: bool = False
+    min_per_country: int = 0
 
     @classmethod
     def load(cls) -> "Config":
@@ -314,6 +343,15 @@ class Config:
 
         us_raw = os.environ.get("US_EDGE_HOSTS", "").strip()
         us_edge_hosts = parse_edge_hosts(us_raw) if us_raw else []
+
+        allowed_raw = os.environ.get("ALLOWED_COUNTRIES", "").strip()
+        allowed_countries: list[str] = []
+        seen_cc: set[str] = set()
+        for item in allowed_raw.split(","):
+            cc = item.strip().upper()
+            if cc and cc not in seen_cc:
+                seen_cc.add(cc)
+                allowed_countries.append(cc)
 
         return cls(
             vpngate_api=os.environ.get("VPNGATE_API", DEFAULT_VPNGATE_API),
@@ -336,6 +374,12 @@ class Config:
             verify_edge_hosts=os.environ.get("VERIFY_EDGE_HOSTS", "").strip().lower()
             in {"1", "true", "yes"},
             us_edge_hosts=tuple(us_edge_hosts),
+            allowed_countries=tuple(allowed_countries),
+            residential_only=os.environ.get("RESIDENTIAL_ONLY", "").strip().lower()
+            in {"1", "true", "yes"},
+            merge_mirror=os.environ.get("MERGE_MIRROR", "").strip().lower()
+            in {"1", "true", "yes"},
+            min_per_country=_env_int("MIN_PER_COUNTRY", 0),
         )
 
 
@@ -368,6 +412,8 @@ def make_session(pool_size: int = 32, retries: int = 2) -> requests.Session:
 # 数据抓取与解析
 # ---------------------------------------------------------------------------
 def fetch_vpngate(cfg: Config, session: requests.Session) -> tuple[list[dict[str, Any]], str]:
+    primary_rows: list[dict[str, Any]] = []
+    source = ""
     try:
         log("VPN GATE", f"获取官方 API: {cfg.vpngate_api}")
         resp = session.get(cfg.vpngate_api, timeout=cfg.http_timeout)
@@ -375,21 +421,30 @@ def fetch_vpngate(cfg: Config, session: requests.Session) -> tuple[list[dict[str
         rows = parse_csv(resp.text)
         if rows:
             log("VPN GATE", f"主源(官方 API) 获取到 {len(rows)} 个原始节点")
-            return rows, "vpngate.net/api/iphone"
-        raise RuntimeError("官方 API 返回 0 行数据")
+            primary_rows = rows
+            source = "vpngate.net/api/iphone"
+            if not cfg.merge_mirror:
+                return primary_rows, source
+        else:
+            raise RuntimeError("官方 API 返回 0 行数据")
     except Exception as exc:  # noqa: BLE001 - 需要降级到镜像
         log("VPN GATE", f"官方 API 获取失败: {exc}")
 
     try:
-        log("VPN GATE", f"回退镜像: {cfg.vpngate_mirror}")
-        resp = session.get(cfg.vpngate_mirror, timeout=cfg.http_timeout)
+        log("VPN GATE", f"{'合并镜像源' if primary_rows else '回退镜像'}: {cfg.vpngate_mirror}")
+        resp = session.get(cfg.vpngate_mirror, timeout=min(cfg.http_timeout, 25.0))
         resp.raise_for_status()
-        rows = parse_mirror_json(resp.json())
-        if rows:
-            log("VPN GATE", f"回退源(镜像) 获取到 {len(rows)} 个原始节点")
-            return rows, "github-mirror"
+        mirror_rows = parse_mirror_json(resp.json())
+        if mirror_rows:
+            log("VPN GATE", f"镜像源获取到 {len(mirror_rows)} 个原始节点")
+            if primary_rows:
+                return primary_rows + mirror_rows, "vpngate.net/api/iphone+mirror"
+            return mirror_rows, "github-mirror"
     except Exception as exc:  # noqa: BLE001
-        log("VPN GATE", f"回退镜像也失败: {exc}")
+        log("VPN GATE", f"镜像源获取失败: {exc}")
+
+    if primary_rows:
+        return primary_rows, source
     die("VPN GATE", "官方 API 与回退镜像均不可用，数据源完全失败")
 
 
@@ -421,6 +476,7 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
     idx_speed = pick("speed")
     idx_uptime = pick("uptime")
     idx_sessions = pick("numvpnsessions")
+    idx_operator = pick("operator")
     idx_config = pick("openvpn_configdata_base64")
     if idx_config is None:
         idx_config = next(
@@ -465,6 +521,7 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
                 "speed": to_int(idx_speed),
                 "uptime": to_int(idx_uptime),
                 "sessions": to_int(idx_sessions),
+                "operator": cell(idx_operator),
             }
         )
     return rows
@@ -512,6 +569,7 @@ def parse_mirror_json(data: Any) -> list[dict[str, Any]]:
                 "speed": as_int("speed"),
                 "uptime": as_int("uptime"),
                 "sessions": as_int("numvpnsessions"),
+                "operator": str(server.get("operator") or "").strip(),
             }
         )
     return rows
@@ -532,6 +590,7 @@ class Node:
     speed: int | None = None
     uptime: int | None = None
     sessions: int | None = None
+    operator: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -545,6 +604,7 @@ class Node:
             "speed": self.speed,
             "uptime": self.uptime,
             "sessions": self.sessions,
+            "operator": self.operator,
         }
 
 
@@ -586,6 +646,7 @@ def to_sstp_nodes(rows: Iterable[dict[str, Any]]) -> list[Node]:
                 speed=row.get("speed"),
                 uptime=row.get("uptime"),
                 sessions=row.get("sessions"),
+                operator=str(row.get("operator") or "").strip(),
             )
         )
     return nodes
@@ -996,6 +1057,38 @@ def build_outputs(
     }
 
 
+def is_obvious_datacenter_node(node: Node) -> bool:
+    """在提交 Worker 检测前识别明显机房/学术节点（如筑波大学 public-vpn-*）。"""
+    host_l = (node.host or "").lower()
+    if host_l.startswith("public-vpn-"):
+        return True
+    op_u = (node.operator or "").upper()
+    if op_u and any(kw in op_u for kw in OBVIOUS_DC_OPERATOR_KEYWORDS):
+        return True
+    return False
+
+
+def is_strict_residential_result(node: dict[str, Any]) -> bool:
+    """严格纯家宽复核：杜绝任何机房/学术网/脏 IP 混入输出。"""
+    if node.get("residential") != "residential":
+        return False
+    if node.get("is_clean") is False:
+        return False
+    host_l = str(node.get("host") or "").lower()
+    if host_l.startswith("public-vpn-"):
+        return False
+    op_u = str(node.get("operator") or "").upper()
+    if op_u and any(kw in op_u for kw in OBVIOUS_DC_OPERATOR_KEYWORDS):
+        return False
+    ex = node.get("exit") or {}
+    if ex.get("is_datacenter") is True:
+        return False
+    org_u = str(ex.get("org") or "").upper()
+    if org_u and any(kw in org_u for kw in DATA_CENTER_ORG_KEYWORDS):
+        return False
+    return True
+
+
 def _format_nodes_lines(
     data: dict[str, Any],
     edge_hosts: list[str],
@@ -1007,22 +1100,42 @@ def _format_nodes_lines(
     seen_links: set[str] = set()
     asia_idx = 0
     us_idx = 0
-    ordered = sorted(
-        data["countries"].items(),
-        key=lambda kv: (-int(kv[1].get("count") or 0), str(kv[1].get("code") or kv[0])),
-    )
+    allowed_order = {cc: idx for idx, cc in enumerate(cfg.allowed_countries)}
+    items = list(data["countries"].items())
+    if allowed_order:
+        items = [(c, g) for c, g in items if str(c).upper() in allowed_order]
+        ordered = sorted(items, key=lambda kv: allowed_order[str(kv[0]).upper()])
+    else:
+        ordered = sorted(
+            items,
+            key=lambda kv: (-int(kv[1].get("count") or 0), str(kv[1].get("code") or kv[0])),
+        )
     for code, group in ordered:
         code_upper = str(code).upper()
         name = COUNTRY_ZH.get(code_upper) or group.get("name") or code
-        raw_nodes = group["nodes"]
+        all_nodes = sorted(group["nodes"], key=node_rank_key)
+        if cfg.residential_only:
+            all_nodes = [n for n in all_nodes if is_strict_residential_result(n)]
         if max_latency_ms > 0:
             raw_nodes = [
-                n for n in raw_nodes
+                n for n in all_nodes
                 if n.get("latency_ms") is not None and n["latency_ms"] <= max_latency_ms
             ]
+            # 按国保底：跨洋检测偶发偏高时保留该国质量最稳的前 N 个真家宽，避免整国归零
+            if cfg.min_per_country > 0 and len(raw_nodes) < cfg.min_per_country and len(all_nodes) > len(raw_nodes):
+                seen_hosts = {(n.get("host"), n.get("port")) for n in raw_nodes}
+                for cand in all_nodes:
+                    if len(raw_nodes) >= cfg.min_per_country:
+                        break
+                    key = (cand.get("host"), cand.get("port"))
+                    if key not in seen_hosts:
+                        raw_nodes.append(cand)
+                        seen_hosts.add(key)
+        else:
+            raw_nodes = all_nodes
         nodes = sorted(raw_nodes, key=node_rank_key)
         residential = [n for n in nodes if n.get("residential") == "residential"]
-        others = [n for n in nodes if n.get("residential") != "residential"]
+        others = [] if cfg.residential_only else [n for n in nodes if n.get("residential") != "residential"]
         chosen = residential[: cfg.max_residential_per_country] + others[: cfg.max_datacenter_per_country]
         counters = {"residential": 0, "datacenter": 0, "unknown": 0}
         use_us_pool = bool(us_edge_hosts) and code_upper in AMERICAS_COUNTRIES
@@ -1151,6 +1264,15 @@ def main() -> None:
         die("VPN GATE", f"从 {raw_count} 个原始节点中没有解析出任何 SSTP(TCP) 节点")
 
     unique_nodes = prioritize(dedupe_nodes(sstp_nodes))
+    before_filter = len(unique_nodes)
+    if cfg.allowed_countries:
+        allowed_set = set(cfg.allowed_countries)
+        unique_nodes = [n for n in unique_nodes if n.country_code in allowed_set]
+        log("FILTER", f"目标国家白名单 ({','.join(cfg.allowed_countries)}): {before_filter} -> {len(unique_nodes)}")
+    if cfg.residential_only:
+        before_dc = len(unique_nodes)
+        unique_nodes = [n for n in unique_nodes if not is_obvious_datacenter_node(n)]
+        log("FILTER", f"纯家宽源头过滤(剔除学术/机房节点): {before_dc} -> {len(unique_nodes)}")
     if cfg.max_check_nodes > 0:
         unique_nodes = unique_nodes[: cfg.max_check_nodes]
 

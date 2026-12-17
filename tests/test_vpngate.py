@@ -389,3 +389,56 @@ def test_classify_handles_fallback_lookup_orgs():
     assert vpngate.classify_network("SoftEther Corporation", None) == "datacenter"
     assert vpngate.classify_network("Korea Telecom", None) == "residential"
     assert vpngate.classify_network("Sony Network Communications Inc.", None) == "residential"
+    assert vpngate.classify_network("Singtel", None) == "residential"
+    assert vpngate.classify_network("HKBN Enterprise Solutions", None) == "residential"
+
+
+def test_residential_only_and_allowed_countries_filter_strictly():
+    data = {
+        "countries": {
+            "RU": {
+                "code": "RU", "name": "俄罗斯", "count": 1,
+                "nodes": [{"host": "ru1.opengw.net", "port": 443, "residential": "residential", "latency_ms": 500}],
+            },
+            "KR": {
+                "code": "KR", "name": "韩国", "count": 1,
+                "nodes": [
+                    {"host": "kr1.opengw.net", "port": 995, "residential": "residential", "latency_ms": 4200,
+                     "exit": {"is_datacenter": False, "org": "Korea Telecom"}},
+                ],
+            },
+            "JP": {
+                "code": "JP", "name": "日本", "count": 3,
+                "nodes": [
+                    {"host": "public-vpn-99.opengw.net", "port": 443, "residential": "residential", "latency_ms": 1000,
+                     "exit": {"is_datacenter": False, "org": "SoftEther"}},
+                    {"host": "jp-dc.opengw.net", "port": 443, "residential": "datacenter", "latency_ms": 800,
+                     "exit": {"is_datacenter": True, "org": "Amazon"}},
+                    {"host": "jp-res.opengw.net", "port": 1500, "residential": "residential", "latency_ms": 3900,
+                     "exit": {"is_datacenter": False, "org": "KDDI CORPORATION"}},
+                ],
+            },
+        }
+    }
+    cfg = make_config(
+        allowed_countries=("JP", "KR", "HK", "SG", "US"),
+        residential_only=True,
+        max_datacenter_per_country=0,
+        max_latency_ms=3500,
+        min_per_country=2,
+    )
+    text = vpngate.build_nodes_text(data, ["cf.090227.xyz:443"], cfg)
+    lines = text.strip().splitlines()
+    assert len(lines) == 2
+    assert lines[0] == "cf.090227.xyz:443#日本-住宅-01$sstp://vpn:vpn@jp-res.opengw.net:1500"
+    assert lines[1] == "cf.090227.xyz:443#韩国-住宅-01$sstp://vpn:vpn@kr1.opengw.net:995"
+    assert "public-vpn" not in text and "ru1" not in text and "机房" not in text
+
+
+def test_is_obvious_datacenter_node():
+    assert vpngate.is_obvious_datacenter_node(
+        Node("public-vpn-104.opengw.net", 443, "219.100.37.58", "Japan", "JP", operator="Daiyuu Nobori")
+    )
+    assert not vpngate.is_obvious_datacenter_node(
+        Node("vpn413896691.opengw.net", 1472, "59.129.41.98", "Japan", "JP", operator="PC-10-16-2023's owner")
+    )
