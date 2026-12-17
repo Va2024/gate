@@ -322,3 +322,70 @@ def test_filter_healthy_edge_hosts_drops_dead_and_falls_back(monkeypatch):
         session,
     )
     assert fallback == ["dead1.example.com:443", "dead2.example.com:443"]
+
+
+def test_quality_ranking_prefers_stable_high_bandwidth_and_clean_nodes():
+    data = {
+        "countries": {
+            "KR": {
+                "code": "KR",
+                "name": "韩国",
+                "count": 3,
+                "residential": 3,
+                "datacenter": 0,
+                "unknown": 0,
+                "nodes": [
+                    # Fast latency but 3-min uptime & 2 Mbps -> penalized
+                    {"host": "flaky.opengw.net", "port": 443, "residential": "residential",
+                     "latency_ms": 1200, "uptime": 180_000, "speed": 2_000_000, "is_clean": True},
+                    # Slightly slower latency but 48h uptime & 250 Mbps -> promoted to #1
+                    {"host": "rock.opengw.net", "port": 443, "residential": "residential",
+                     "latency_ms": 1500, "uptime": 172_800_000, "speed": 250_000_000, "is_clean": True},
+                    # Dirty IP -> demoted after clean IPs
+                    {"host": "dirty.opengw.net", "port": 443, "residential": "residential",
+                     "latency_ms": 500, "uptime": 172_800_000, "speed": 300_000_000, "is_clean": False},
+                ],
+            }
+        }
+    }
+    text = vpngate.build_nodes_text(data, ["asia.example.com:443"], make_config())
+    lines = text.strip().splitlines()
+    assert "rock.opengw.net" in lines[0]
+    assert "flaky.opengw.net" in lines[1]
+    assert "dirty.opengw.net" in lines[2]
+
+
+def test_geo_edge_pool_routes_americas_to_us_pool():
+    data = {
+        "countries": {
+            "KR": {
+                "code": "KR",
+                "name": "韩国",
+                "count": 1,
+                "nodes": [{"host": "kr.opengw.net", "port": 443, "residential": "residential", "latency_ms": 800}],
+            },
+            "US": {
+                "code": "US",
+                "name": "美国",
+                "count": 1,
+                "nodes": [{"host": "us.opengw.net", "port": 443, "residential": "residential", "latency_ms": 900}],
+            },
+        }
+    }
+    text = vpngate.build_nodes_text(
+        data,
+        ["hk.example.com:443"],
+        make_config(),
+        us_edge_hosts=["sjc.example.com:443"],
+    )
+    lines = text.strip().splitlines()
+    kr_line = next(ln for ln in lines if "kr.opengw.net" in ln)
+    us_line = next(ln for ln in lines if "us.opengw.net" in ln)
+    assert kr_line.startswith("hk.example.com:443#韩国-住宅-01$")
+    assert us_line.startswith("sjc.example.com:443#美国-住宅-01$")
+
+
+def test_classify_handles_fallback_lookup_orgs():
+    assert vpngate.classify_network("SoftEther Corporation", None) == "datacenter"
+    assert vpngate.classify_network("Korea Telecom", None) == "residential"
+    assert vpngate.classify_network("Sony Network Communications Inc.", None) == "residential"

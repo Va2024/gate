@@ -58,28 +58,26 @@ DEFAULT_OPTIMAL_API = ""
 # 占位符检测：命中任意一个就认为用户还没配置
 PLACEHOLDER_MARKERS = ("你的", "YOUR_", "YOUR-", "example.com", "yourdomain")
 
-# 静态优选域名池（均经中国大陆 Alidns/DNSPod 解析 + Cloudflare WebSocket 101 实测通过；可用 EDGE_HOSTS 覆盖）
+# 静态优选域名池（均经中国大陆 Alidns 解析 + 香港 HKG 落点 + Cloudflare WebSocket 101 实测 3/3 零丢包；可用 EDGE_HOSTS 覆盖）
 DEFAULT_EDGE_HOSTS = [
     "www.visa.com.hk:443",
-    "visa.com.hk:443",
-    "visa.com.sg:443",
-    "visa.co.jp:443",
-    "icook.hk:443",
-    "icook.tw:443",
-    "time.is:443",
-    "singapore.com:443",
-    "japan.com:443",
     "malaysia.com:443",
-    "cf.090227.xyz:443",
-    "cf.877774.xyz:443",
-    "cf.nyanya.moe:443",
-    "saas.sin.fan:443",
+    "japan.com:443",
+    "visa.co.jp:443",
+    "visa.com.sg:443",
+    "singapore.com:443",
+    "time.is:443",
 ]
+
+# 美洲国家代码（配置 US_EDGE_HOSTS 时优先分配美西低延迟入口，减少跨洋绕路）
+AMERICAS_COUNTRIES = frozenset({"US", "CA", "MX", "BR", "AR", "CL", "CO"})
 
 DATA_CENTER_ORG_KEYWORDS = [
     "GOOGLE", "AMAZON", "AWS", "MICROSOFT", "OVH", "HETZNER", "DIGITALOCEAN",
     "AKAMAI", "CLOUDFLARE", "FASTLY", "RACKSPACE", "EQUINIX", "LINODE", "VULTR",
     "HURRICANE", "TENCENT", "ALIBABA", "ALIYUN", "LEASEWEB",
+    "SOFTETHER", "TSUKUBA", "ACADEMIC", "UNIVERSITY", "ORACLE", "CONTABO",
+    "M247", "CHOOPA", "DATACENTER", "HOSTING",
 ]
 
 RESIDENTIAL_ORG_KEYWORDS = [
@@ -88,6 +86,9 @@ RESIDENTIAL_ORG_KEYWORDS = [
     "IIJ", "SEIKO", "CLEVER-NET", "AT&T", "COMCAST", "XFINITY", "VERIZON",
     "TELUS", "ROGERS", "BELL CANADA", "VODAFONE", "ORANGE", "DEUTSCHE TELEKOM",
     "BREEZE", "TIM S.P.A", "LIBERO", "FASTWEB", "FREE FRANCE", "BT OPEN",
+    "KOREA TELECOM", "SK BROADBAND", "LG UPLUS", "LG POWERCOMM", "SONY NETWORK",
+    "SO-NET", "CHUNGHWA", "VIETTEL", "VNPT", "FPT", "TELSTRA", "OPTUS",
+    "CHARTER", "SPECTRUM", "COX", "SHAW",
 ]
 
 COUNTRY_ZH = {
@@ -293,6 +294,7 @@ class Config:
     max_datacenter_per_country: int
     max_latency_ms: int = 0
     verify_edge_hosts: bool = False
+    us_edge_hosts: tuple[str, ...] = ()
 
     @classmethod
     def load(cls) -> "Config":
@@ -309,6 +311,9 @@ class Config:
         edge_hosts = parse_edge_hosts(static_raw) if static_raw else []
         if not edge_hosts:
             edge_hosts = [h for h in (normalize_endpoint(x) for x in DEFAULT_EDGE_HOSTS) if h]
+
+        us_raw = os.environ.get("US_EDGE_HOSTS", "").strip()
+        us_edge_hosts = parse_edge_hosts(us_raw) if us_raw else []
 
         return cls(
             vpngate_api=os.environ.get("VPNGATE_API", DEFAULT_VPNGATE_API),
@@ -330,6 +335,7 @@ class Config:
             max_latency_ms=_env_int("MAX_LATENCY_MS", 0),
             verify_edge_hosts=os.environ.get("VERIFY_EDGE_HOSTS", "").strip().lower()
             in {"1", "true", "yes"},
+            us_edge_hosts=tuple(us_edge_hosts),
         )
 
 
@@ -412,6 +418,9 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
     idx_short = pick("countryshort", default=6)
     idx_ping = pick("ping")
     idx_score = pick("score")
+    idx_speed = pick("speed")
+    idx_uptime = pick("uptime")
+    idx_sessions = pick("numvpnsessions")
     idx_config = pick("openvpn_configdata_base64")
     if idx_config is None:
         idx_config = next(
@@ -453,6 +462,9 @@ def parse_csv(text: str) -> list[dict[str, Any]]:
                 "config_b64": cell(idx_config),
                 "ping": to_int(idx_ping),
                 "score": to_int(idx_score),
+                "speed": to_int(idx_speed),
+                "uptime": to_int(idx_uptime),
+                "sessions": to_int(idx_sessions),
             }
         )
     return rows
@@ -497,6 +509,9 @@ def parse_mirror_json(data: Any) -> list[dict[str, Any]]:
                 ).strip(),
                 "ping": as_int("ping"),
                 "score": as_int("score"),
+                "speed": as_int("speed"),
+                "uptime": as_int("uptime"),
+                "sessions": as_int("numvpnsessions"),
             }
         )
     return rows
@@ -514,6 +529,9 @@ class Node:
     country_code: str
     ping: int | None = None
     score: int | None = None
+    speed: int | None = None
+    uptime: int | None = None
+    sessions: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -524,6 +542,9 @@ class Node:
             "country_code": self.country_code,
             "ping": self.ping,
             "score": self.score,
+            "speed": self.speed,
+            "uptime": self.uptime,
+            "sessions": self.sessions,
         }
 
 
@@ -562,6 +583,9 @@ def to_sstp_nodes(rows: Iterable[dict[str, Any]]) -> list[Node]:
                 country_code=(row.get("country_short") or "").strip().upper(),
                 ping=row.get("ping"),
                 score=row.get("score"),
+                speed=row.get("speed"),
+                uptime=row.get("uptime"),
+                sessions=row.get("sessions"),
             )
         )
     return nodes
@@ -660,7 +684,16 @@ def check_one(
                 "asn": asn.get("asn"),
                 "org": org,
                 "is_datacenter": exit_info.get("is_datacenter"),
+                "is_abuser": bool(exit_info.get("is_abuser")),
+                "is_tor": bool(exit_info.get("is_tor")),
+                "is_bogon": bool(exit_info.get("is_bogon")),
+                "lookup_source": exit_info.get("lookup_source"),
             }
+            result["is_clean"] = not (
+                result["exit"]["is_abuser"]
+                or result["exit"]["is_tor"]
+                or result["exit"]["is_bogon"]
+            )
             result["residential"] = classify_network(org, exit_info.get("is_datacenter"))
         elif success:
             result["residential"] = "unknown"
@@ -871,6 +904,46 @@ def sanitize_remark(text: str) -> str:
     return re.sub(r"[#$\r\n]", "", text).strip() or "节点"
 
 
+def node_quality_score(node: dict[str, Any]) -> float:
+    """综合延迟、在线时长（稳定性）与带宽（速度）打分，越低越靠前。
+
+    当 uptime/speed 缺失时退化为纯 latency_ms，保持完全向后兼容。
+    """
+    latency = node.get("latency_ms")
+    score = float(latency) if latency is not None else 99999.0
+
+    uptime = node.get("uptime")
+    if isinstance(uptime, (int, float)) and uptime > 0:
+        if uptime < 900_000:  # < 15 分钟，新上线易掉线
+            score += 800.0
+        elif uptime < 3_600_000:  # < 1 小时
+            score += 350.0
+        elif uptime >= 86_400_000:  # >= 24 小时，高稳定
+            score -= 450.0
+        elif uptime >= 21_600_000:  # >= 6 小时
+            score -= 250.0
+
+    speed = node.get("speed")
+    if isinstance(speed, (int, float)) and speed > 0:
+        if speed < 10_000_000:  # < 10 Mbps
+            score += 600.0
+        elif speed < 30_000_000:  # < 30 Mbps
+            score += 200.0
+        elif speed >= 200_000_000:  # >= 200 Mbps
+            score -= 350.0
+        elif speed >= 80_000_000:  # >= 80 Mbps
+            score -= 200.0
+
+    return score
+
+
+def node_rank_key(node: dict[str, Any]) -> tuple[Any, ...]:
+    res = node.get("residential")
+    tier = 0 if res == "residential" else (1 if res == "unknown" else 2)
+    dirty = node.get("is_clean") is False
+    return (tier, dirty, node.get("latency_ms") is None, node_quality_score(node))
+
+
 def build_outputs(
     results: list[dict[str, Any]],
     raw_count: int,
@@ -897,9 +970,7 @@ def build_outputs(
         group["residential"] = sum(1 for n in group["nodes"] if n.get("residential") == "residential")
         group["datacenter"] = sum(1 for n in group["nodes"] if n.get("residential") == "datacenter")
         group["unknown"] = group["count"] - group["residential"] - group["datacenter"]
-        group["nodes"].sort(
-            key=lambda n: (n.get("residential") != "residential", n.get("latency_ms") is None, n.get("latency_ms") or 0)
-        )
+        group["nodes"].sort(key=node_rank_key)
 
     stats = {
         "raw_nodes": raw_count,
@@ -926,31 +997,35 @@ def build_outputs(
 
 
 def _format_nodes_lines(
-    data: dict[str, Any], edge_hosts: list[str], cfg: Config, max_latency_ms: int
+    data: dict[str, Any],
+    edge_hosts: list[str],
+    cfg: Config,
+    max_latency_ms: int,
+    us_edge_hosts: list[str] | None = None,
 ) -> list[str]:
     lines: list[str] = []
     seen_links: set[str] = set()
-    index = 0
+    asia_idx = 0
+    us_idx = 0
     ordered = sorted(
         data["countries"].items(),
         key=lambda kv: (-int(kv[1].get("count") or 0), str(kv[1].get("code") or kv[0])),
     )
     for code, group in ordered:
-        name = COUNTRY_ZH.get(code) or group.get("name") or code
+        code_upper = str(code).upper()
+        name = COUNTRY_ZH.get(code_upper) or group.get("name") or code
         raw_nodes = group["nodes"]
         if max_latency_ms > 0:
             raw_nodes = [
                 n for n in raw_nodes
                 if n.get("latency_ms") is not None and n["latency_ms"] <= max_latency_ms
             ]
-        nodes = sorted(
-            raw_nodes,
-            key=lambda n: (n.get("residential") != "residential", n.get("latency_ms") is None, n.get("latency_ms") or 0),
-        )
+        nodes = sorted(raw_nodes, key=node_rank_key)
         residential = [n for n in nodes if n.get("residential") == "residential"]
         others = [n for n in nodes if n.get("residential") != "residential"]
         chosen = residential[: cfg.max_residential_per_country] + others[: cfg.max_datacenter_per_country]
         counters = {"residential": 0, "datacenter": 0, "unknown": 0}
+        use_us_pool = bool(us_edge_hosts) and code_upper in AMERICAS_COUNTRIES
         for node in chosen:
             link = f"sstp://vpn:vpn@{node['host']}:{node['port']}"
             if link in seen_links:
@@ -959,19 +1034,28 @@ def _format_nodes_lines(
             kind_key = node.get("residential") if node.get("residential") in counters else "unknown"
             counters[kind_key] += 1
             kind = {"residential": "住宅", "datacenter": "机房", "unknown": "未知"}[kind_key]
-            entry = edge_hosts[index % len(edge_hosts)]
-            index += 1
+            if use_us_pool and us_edge_hosts:
+                entry = us_edge_hosts[us_idx % len(us_edge_hosts)]
+                us_idx += 1
+            else:
+                entry = edge_hosts[asia_idx % len(edge_hosts)]
+                asia_idx += 1
             lines.append(f"{entry}#{sanitize_remark(f'{name}-{kind}-{counters[kind_key]:02d}')}${link}")
     return lines
 
 
-def build_nodes_text(data: dict[str, Any], edge_hosts: list[str], cfg: Config) -> str:
+def build_nodes_text(
+    data: dict[str, Any],
+    edge_hosts: list[str],
+    cfg: Config,
+    us_edge_hosts: list[str] | None = None,
+) -> str:
     if not edge_hosts:
         raise ConfigError("优选入口池为空，无法生成 nodes.txt")
-    lines = _format_nodes_lines(data, edge_hosts, cfg, cfg.max_latency_ms)
+    lines = _format_nodes_lines(data, edge_hosts, cfg, cfg.max_latency_ms, us_edge_hosts)
     if not lines and cfg.max_latency_ms > 0:
         log("OUTPUT", f"所有节点延迟均超过 {cfg.max_latency_ms}ms，回退为不限延迟输出")
-        lines = _format_nodes_lines(data, edge_hosts, cfg, 0)
+        lines = _format_nodes_lines(data, edge_hosts, cfg, 0, us_edge_hosts)
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -985,7 +1069,10 @@ def atomic_write_text(path: str, text: str) -> None:
 
 
 def write_outputs(
-    data: dict[str, Any], cfg: Config, edge_hosts: list[str]
+    data: dict[str, Any],
+    cfg: Config,
+    edge_hosts: list[str],
+    us_edge_hosts: list[str] | None = None,
 ) -> tuple[str, str, str, str]:
     os.makedirs(cfg.public_dir, exist_ok=True)
     data_path = os.path.join(cfg.public_dir, "data.json")
@@ -1006,7 +1093,7 @@ def write_outputs(
             ".catch(e=>out.textContent='加载失败: '+e)</script></html>"
         )
     atomic_write_text(html_path, html)
-    nodes_text = build_nodes_text(data, edge_hosts, cfg)
+    nodes_text = build_nodes_text(data, edge_hosts, cfg, us_edge_hosts)
     atomic_write_text(nodes_path, nodes_text)
     return data_path, html_path, nodes_path, nodes_text
 
@@ -1106,7 +1193,11 @@ def main() -> None:
     )
 
     edge_hosts = get_combined_edge_hosts(cfg, session)
-    data_path, html_path, nodes_path, nodes_text = write_outputs(data, cfg, edge_hosts)
+    us_edge_hosts = list(cfg.us_edge_hosts)
+    if us_edge_hosts and cfg.verify_edge_hosts:
+        probe_host = urlsplit(cfg.worker_base).hostname or ""
+        us_edge_hosts = filter_healthy_edge_hosts(us_edge_hosts, probe_host, session)
+    data_path, html_path, nodes_path, nodes_text = write_outputs(data, cfg, edge_hosts, us_edge_hosts)
     nodes_count = len([line for line in nodes_text.splitlines() if line.strip()])
     log("RESULT", f"可用节点 {data['stats']['success']}, 国家/地区 {data['stats']['countries']}, nodes.txt {nodes_count} 行")
     log("WEBSITE", f"生成 {os.path.relpath(data_path, REPO_DIR)}")
