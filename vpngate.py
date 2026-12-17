@@ -48,6 +48,18 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SCHEMA_VERSION = 1
 
+# VPN Gate 官方主页（用于稀缺地区 MS-SSTP 补源，补充 /api/iphone/ 抽样漏掉的节点）
+DEFAULT_VPNGATE_WEB = "https://www.vpngate.net/en/"
+
+SCARCE_COUNTRY_NAMES = {
+    "UNITED STATES": "US",
+    "HONG KONG": "HK",
+    "SINGAPORE": "SG",
+    "JAPAN": "JP",
+    "KOREA REPUBLIC OF": "KR",
+    "SOUTH KOREA": "KR",
+    "TAIWAN": "TW",
+}
 # VPN Gate 没有 HTTPS 接口，官方 API 只提供 HTTP。
 DEFAULT_VPNGATE_API = "http://www.vpngate.net/api/iphone/"
 DEFAULT_VPNGATE_MIRROR = (
@@ -324,6 +336,10 @@ class Config:
     residential_only: bool = False
     merge_mirror: bool = False
     min_per_country: int = 0
+    scarce_countries: tuple[str, ...] = ()
+    scarce_keep_hours: float = 24.0
+    prev_data_url: str = ""
+    vpngate_web: str = DEFAULT_VPNGATE_WEB
 
     @classmethod
     def load(cls) -> "Config":
@@ -344,14 +360,24 @@ class Config:
         us_raw = os.environ.get("US_EDGE_HOSTS", "").strip()
         us_edge_hosts = parse_edge_hosts(us_raw) if us_raw else []
 
-        allowed_raw = os.environ.get("ALLOWED_COUNTRIES", "").strip()
-        allowed_countries: list[str] = []
-        seen_cc: set[str] = set()
-        for item in allowed_raw.split(","):
-            cc = item.strip().upper()
-            if cc and cc not in seen_cc:
-                seen_cc.add(cc)
-                allowed_countries.append(cc)
+        def _parse_cc_list(env_name: str) -> list[str]:
+            raw = os.environ.get(env_name, "").strip()
+            out: list[str] = []
+            seen_cc: set[str] = set()
+            for item in raw.split(","):
+                cc = item.strip().upper()
+                if cc and cc not in seen_cc:
+                    seen_cc.add(cc)
+                    out.append(cc)
+            return out
+
+        allowed_countries = _parse_cc_list("ALLOWED_COUNTRIES")
+        scarce_countries = _parse_cc_list("SCARCE_COUNTRIES")
+        nodes_url = derive_nodes_url()
+        prev_data_url = os.environ.get("PREV_DATA_URL", "").strip()
+        if not prev_data_url and nodes_url.startswith(("http://", "https://")) and "<" not in nodes_url:
+            if nodes_url.endswith("/nodes.txt"):
+                prev_data_url = nodes_url[: -len("nodes.txt")] + "data.json"
 
         return cls(
             vpngate_api=os.environ.get("VPNGATE_API", DEFAULT_VPNGATE_API),
@@ -366,7 +392,7 @@ class Config:
             template_html=os.path.join(REPO_DIR, "web", "index.html"),
             edge_hosts=tuple(edge_hosts),
             optimal_api=os.environ.get("OPTIMAL_API", DEFAULT_OPTIMAL_API),
-            nodes_url=derive_nodes_url(),
+            nodes_url=nodes_url,
             min_success_ratio=_env_float("MIN_SUCCESS_RATIO", 0.0, minimum=0.0),
             max_residential_per_country=_env_int("MAX_RESIDENTIAL_PER_COUNTRY", 20),
             max_datacenter_per_country=_env_int("MAX_DATACENTER_PER_COUNTRY", 10),
@@ -380,6 +406,10 @@ class Config:
             merge_mirror=os.environ.get("MERGE_MIRROR", "").strip().lower()
             in {"1", "true", "yes"},
             min_per_country=_env_int("MIN_PER_COUNTRY", 0),
+            scarce_countries=tuple(scarce_countries),
+            scarce_keep_hours=_env_float("SCARCE_KEEP_HOURS", 24.0, minimum=1.0),
+            prev_data_url=prev_data_url,
+            vpngate_web=os.environ.get("VPNGATE_WEB", DEFAULT_VPNGATE_WEB),
         )
 
 
@@ -446,6 +476,187 @@ def fetch_vpngate(cfg: Config, session: requests.Session) -> tuple[list[dict[str
     if primary_rows:
         return primary_rows, source
     die("VPN GATE", "官方 API 与回退镜像均不可用，数据源完全失败")
+
+
+def parse_vpngate_web_sstp(html: str, target_countries: set[str]) -> list[Node]:
+    """从 VPN Gate 官方网页表格提取稀缺地区 MS-SSTP 节点，补充 /api/iphone/ 抽样遗漏。"""
+    if not html or not target_countries:
+        return []
+    nodes: list[Node] = []
+    seen: set[tuple[str, int]] = set()
+    for row_html in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S):
+        if "opengw.net" not in row_html:
+            continue
+        if "SSTP" not in row_html and "MS-SSTP" not in row_html:
+            continue
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", row_html, re.S)
+        if len(tds) < 6:
+            continue
+        country_raw = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", tds[0])).strip()
+        country_upper = country_raw.upper()
+        cc = next((code for name, code in SCARCE_COUNTRY_NAMES.items() if name in country_upper), "")
+        if not cc or cc not in target_countries:
+            continue
+        # 优先在包含 SSTP 的单元格中提取精确 host:port
+        sstp_cell = next((td for td in tds if "SSTP" in td or "opengw.net" in td), row_html)
+        m = re.search(r"([a-zA-Z0-9.-]+\.opengw\.net)(?::(\d{1,5}))?", sstp_cell)
+        if not m:
+            m = re.search(r"([a-zA-Z0-9.-]+\.opengw\.net)(?::(\d{1,5}))?", row_html)
+        if not m:
+            continue
+        host = m.group(1).lower()
+        port = int(m.group(2)) if m.group(2) else 443
+        if not 1 <= port <= 65535 or (host, port) in seen:
+            continue
+        ip_m = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", tds[1])
+        ip = ip_m.group(1) if ip_m else ""
+        seen.add((host, port))
+        nodes.append(
+            Node(
+                host=host,
+                port=port,
+                ip=ip,
+                country=country_raw,
+                country_code=cc,
+            )
+        )
+    return nodes
+
+
+def fetch_web_scarce_nodes(cfg: Config, session: requests.Session) -> list[Node]:
+    """顺手抓取 VPN Gate 主页表格中的稀缺地区节点，失败静默跳过。"""
+    if not cfg.scarce_countries or not cfg.vpngate_web:
+        return []
+    try:
+        resp = session.get(cfg.vpngate_web, timeout=min(cfg.http_timeout, 15.0))
+        if resp.status_code != 200:
+            return []
+        nodes = parse_vpngate_web_sstp(resp.text, set(cfg.scarce_countries))
+        if nodes:
+            log("SCARCE POOL", f"官网主页补抓到稀缺地区 SSTP 候选 {len(nodes)} 个")
+        return nodes
+    except Exception as exc:  # noqa: BLE001 - 补源失败不影响主流程
+        log("SCARCE POOL", f"官网主页补源跳过: {exc}")
+        return []
+
+
+def extract_prev_scarce_pool(
+    payload: dict[str, Any],
+    scarce_countries: set[str],
+    keep_hours: float,
+    now_ts: float,
+) -> list[dict[str, Any]]:
+    """从上一版 data.json 提取仍在有效期内的稀缺地区历史纯家宽记录。"""
+    if not isinstance(payload, dict) or not scarce_countries:
+        return []
+    cutoff = now_ts - keep_hours * 3600.0
+    entries: dict[tuple[str, int], dict[str, Any]] = {}
+
+    def _add(item: dict[str, Any], default_ts: float) -> None:
+        host = str(item.get("host") or "").strip().lower()
+        try:
+            port = int(item.get("port") or 0)
+        except (TypeError, ValueError):
+            return
+        cc = str(item.get("country_code") or "").strip().upper()
+        if not host or not 1 <= port <= 65535 or cc not in scarce_countries:
+            return
+        ts = item.get("last_seen_ts")
+        last_seen = float(ts) if isinstance(ts, (int, float)) else default_ts
+        if last_seen < cutoff:
+            return
+        key = (host, port)
+        prev = entries.get(key)
+        if prev is None or last_seen > prev["last_seen_ts"]:
+            entries[key] = {
+                "host": host,
+                "port": port,
+                "ip": str(item.get("ip") or ""),
+                "country": str(item.get("country") or COUNTRY_ZH.get(cc) or cc),
+                "country_code": cc,
+                "operator": str(item.get("operator") or ""),
+                "last_seen_ts": last_seen,
+            }
+
+    for item in payload.get("scarce_pool") or []:
+        if isinstance(item, dict):
+            _add(item, now_ts)
+
+    for code, group in (payload.get("countries") or {}).items():
+        cc = str(code).upper()
+        if cc not in scarce_countries or not isinstance(group, dict):
+            continue
+        for node in group.get("nodes") or []:
+            if isinstance(node, dict) and is_strict_residential_result(node):
+                item = dict(node)
+                item.setdefault("country_code", cc)
+                _add(item, now_ts)
+
+    return sorted(entries.values(), key=lambda x: -x["last_seen_ts"])[:60]
+
+
+def fetch_prev_scarce_pool(
+    cfg: Config, session: requests.Session, now_ts: float
+) -> list[dict[str, Any]]:
+    """拉取上一版已发布的 data.json，读取稀缺地区历史纯家宽池供本轮回测。"""
+    if not cfg.scarce_countries or not cfg.prev_data_url:
+        return []
+    try:
+        url = f"{cfg.prev_data_url}?t={int(now_ts)}"
+        resp = session.get(url, timeout=min(cfg.http_timeout, 12.0))
+        if resp.status_code != 200:
+            return []
+        pool = extract_prev_scarce_pool(resp.json(), set(cfg.scarce_countries), cfg.scarce_keep_hours, now_ts)
+        if pool:
+            log("SCARCE POOL", f"加载历史稀缺地区纯家宽待回测 {len(pool)} 个（窗口 {cfg.scarce_keep_hours:.0f}h）")
+        return pool
+    except Exception as exc:  # noqa: BLE001 - 历史拉取失败不影响主流程
+        log("SCARCE POOL", f"历史稀缺节点池跳过: {exc}")
+        return []
+
+
+def update_scarce_pool(
+    prev_pool: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+    scarce_countries: set[str],
+    keep_hours: float,
+    now_ts: float,
+) -> list[dict[str, Any]]:
+    """用本轮实测通过的稀缺地区纯家宽刷新滚动池；保留窗口内历史项供后续重测。"""
+    if not scarce_countries:
+        return []
+    cutoff = now_ts - keep_hours * 3600.0
+    merged: dict[tuple[str, int], dict[str, Any]] = {}
+
+    for item in prev_pool:
+        host = str(item.get("host") or "").strip().lower()
+        port = int(item.get("port") or 0)
+        cc = str(item.get("country_code") or "").strip().upper()
+        last_seen = float(item.get("last_seen_ts") or 0.0)
+        if host and 1 <= port <= 65535 and cc in scarce_countries and last_seen >= cutoff:
+            merged[(host, port)] = dict(item)
+
+    for res in results:
+        if not res.get("success") or not is_strict_residential_result(res):
+            continue
+        cc = str(res.get("country_code") or "").strip().upper()
+        if cc not in scarce_countries:
+            continue
+        host = str(res.get("host") or "").strip().lower()
+        port = int(res.get("port") or 0)
+        if not host or not 1 <= port <= 65535:
+            continue
+        merged[(host, port)] = {
+            "host": host,
+            "port": port,
+            "ip": str(res.get("ip") or ""),
+            "country": str(res.get("country") or COUNTRY_ZH.get(cc) or cc),
+            "country_code": cc,
+            "operator": str(res.get("operator") or ""),
+            "last_seen_ts": now_ts,
+        }
+
+    return sorted(merged.values(), key=lambda x: -x["last_seen_ts"])[:60]
 
 
 def parse_csv(text: str) -> list[dict[str, Any]]:
@@ -1259,6 +1470,23 @@ def main() -> None:
         die("VPN GATE", "VPN Gate 返回 0 个原始节点，拒绝生成空结果")
 
     sstp_nodes = to_sstp_nodes(rows)
+    now_ts = time.time()
+    prev_scarce_pool = fetch_prev_scarce_pool(cfg, session, now_ts)
+    if prev_scarce_pool:
+        for item in prev_scarce_pool:
+            sstp_nodes.append(
+                Node(
+                    host=item["host"],
+                    port=item["port"],
+                    ip=item.get("ip") or "",
+                    country=item.get("country") or item["country_code"],
+                    country_code=item["country_code"],
+                    operator=item.get("operator") or "",
+                )
+            )
+    web_scarce_nodes = fetch_web_scarce_nodes(cfg, session)
+    if web_scarce_nodes:
+        sstp_nodes.extend(web_scarce_nodes)
     sstp_count = len(sstp_nodes)
     if sstp_count == 0:
         die("VPN GATE", f"从 {raw_count} 个原始节点中没有解析出任何 SSTP(TCP) 节点")
@@ -1313,6 +1541,15 @@ def main() -> None:
         duration_s=time.time() - started,
         timed_out=timed_out,
     )
+    if cfg.scarce_countries:
+        data["scarce_pool"] = update_scarce_pool(
+            prev_scarce_pool,
+            results,
+            set(cfg.scarce_countries),
+            cfg.scarce_keep_hours,
+            now_ts,
+        )
+        log("SCARCE POOL", f"已滚动保存稀缺地区纯家宽回测池 {len(data['scarce_pool'])} 个")
 
     edge_hosts = get_combined_edge_hosts(cfg, session)
     us_edge_hosts = list(cfg.us_edge_hosts)

@@ -442,3 +442,73 @@ def test_is_obvious_datacenter_node():
     assert not vpngate.is_obvious_datacenter_node(
         Node("vpn413896691.opengw.net", 1472, "59.129.41.98", "Japan", "JP", operator="PC-10-16-2023's owner")
     )
+
+
+def test_parse_vpngate_web_sstp_extracts_scarce_countries():
+    html = """
+    <table>
+      <tr>
+        <td><img src="x">United States</td>
+        <td>47.194.69.234</td>
+        <td>10</td><td>50 Mbps</td><td>1</td>
+        <td>MS-SSTP: vpn952692674.opengw.net:1866</td>
+      </tr>
+      <tr>
+        <td>Japan</td>
+        <td>1.2.3.4</td>
+        <td>10</td><td>50 Mbps</td><td>1</td>
+        <td>MS-SSTP: vpn111.opengw.net:443</td>
+      </tr>
+      <tr>
+        <td>Singapore</td>
+        <td>118.189.1.2</td>
+        <td>5</td><td>100 Mbps</td><td>1</td>
+        <td>MS-SSTP: sg-home.opengw.net</td>
+      </tr>
+    </table>
+    """
+    nodes = vpngate.parse_vpngate_web_sstp(html, {"US", "HK", "SG"})
+    assert [(n.country_code, n.host, n.port) for n in nodes] == [
+        ("US", "vpn952692674.opengw.net", 1866),
+        ("SG", "sg-home.opengw.net", 443),
+    ]
+
+
+def test_scarce_pool_keeps_recent_expires_old_and_adds_new():
+    now = 1_800_000_000.0
+    prev_payload = {
+        "scarce_pool": [
+            {"host": "us-recent.opengw.net", "port": 1939, "country_code": "US", "last_seen_ts": now - 3600},
+            {"host": "us-expired.opengw.net", "port": 1254, "country_code": "US", "last_seen_ts": now - 30 * 3600},
+        ],
+        "countries": {
+            "HK": {
+                "nodes": [
+                    {
+                        "host": "hk-live.opengw.net", "port": 443, "country_code": "HK",
+                        "residential": "residential", "is_clean": True,
+                        "exit": {"is_datacenter": False, "org": "HKBN"},
+                    }
+                ]
+            }
+        },
+    }
+    extracted = vpngate.extract_prev_scarce_pool(prev_payload, {"US", "HK", "SG"}, 24.0, now)
+    assert {x["host"] for x in extracted} == {"us-recent.opengw.net", "hk-live.opengw.net"}
+
+    results = [
+        {
+            "host": "sg-new.opengw.net", "port": 1443, "country_code": "SG", "country": "Singapore",
+            "success": True, "residential": "residential", "is_clean": True,
+            "exit": {"is_datacenter": False, "org": "Singtel"},
+        },
+        {
+            "host": "us-dc.opengw.net", "port": 443, "country_code": "US", "country": "United States",
+            "success": True, "residential": "datacenter", "is_clean": True,
+            "exit": {"is_datacenter": True, "org": "Amazon"},
+        },
+    ]
+    updated = vpngate.update_scarce_pool(extracted, results, {"US", "HK", "SG"}, 24.0, now)
+    hosts = {x["host"] for x in updated}
+    assert hosts == {"us-recent.opengw.net", "hk-live.opengw.net", "sg-new.opengw.net"}
+    assert "us-dc.opengw.net" not in hosts

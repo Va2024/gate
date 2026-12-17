@@ -75,6 +75,8 @@ jobs:
           MAX_RESIDENTIAL_PER_COUNTRY: '15'
           MAX_DATACENTER_PER_COUNTRY: '0'
           ALLOWED_COUNTRIES: 'JP,KR,HK,SG,US'
+          SCARCE_COUNTRIES: 'US,HK,SG'
+          SCARCE_KEEP_HOURS: '24'
           RESIDENTIAL_ONLY: '1'
           MERGE_MIRROR: '1'
           VERIFY_EDGE_HOSTS: '1'
